@@ -25,7 +25,7 @@ static long long	toktonum(char *, char *);
 static void		reporterr(char *, ...);
 
 static int		lladdok(long long, long long, long long *);
-static int		llsubok(long long, long long, long long *); 
+static int		llsubok(long long, long long, long long *);
 static int		llmulok(long long, long long, long long *);
 static int		lldivok(long long, long long, long long *);
 static int		llmodok(long long, long long, long long *);
@@ -239,7 +239,7 @@ toktonum(char *t, char *et)
 	return n;
 }
 
-static void	
+static void
 reporterr(char *fmt, ...)
 {
 	va_list ap;
@@ -270,9 +270,8 @@ llpow(long long b, long long e, long long *out)
 		return 1;
 
 	for (;;) {
-		if (e & 1)
-			if (!llmulok(*out, b, out))
-				return 0;
+		if ((e & 1) && !llmulok(*out, b, out))
+			return 0;
 
 		e >>= 1;
 		if (!e)
@@ -284,7 +283,7 @@ llpow(long long b, long long e, long long *out)
 	return 1;
 }
 
-static int	
+static int
 llmulok(long long a, long long b, long long *out)
 {
 	if (a > 0) {
@@ -306,7 +305,7 @@ llmulok(long long a, long long b, long long *out)
 
 }
 
-static int	
+static int
 lldivok(long long a, long long b, long long *out)
 {
 	if (b == 0 || (a == LLONG_MIN && b == -1))
@@ -315,7 +314,7 @@ lldivok(long long a, long long b, long long *out)
 	return 1;
 }
 
-static int	
+static int
 llmodok(long long a, long long b, long long *out)
 {
 	if (b == 0 || (a == LLONG_MIN && b == -1))
@@ -324,7 +323,7 @@ llmodok(long long a, long long b, long long *out)
 	return 1;
 }
 
-static int	
+static int
 lladdok(long long a, long long b, long long *out)
 {
 	if ((b > 0 && a > LLONG_MAX - b) ||
@@ -334,7 +333,7 @@ lladdok(long long a, long long b, long long *out)
 	return 1;
 }
 
-static int	
+static int
 llsubok(long long a, long long b, long long *out)
 {
 	if ((b > 0 && a < LLONG_MIN + b) ||
