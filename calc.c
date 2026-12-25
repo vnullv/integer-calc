@@ -3,6 +3,8 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +22,14 @@ static char *		getinput(void);
 static int		peek(char **, char *);
 static int		nexttok(char **, char **, char **);
 static long long	toktonum(char *, char *);
-static long long	llpow(long long, long long);
+static void		reporterr(char *, ...);
+
+static int		lladdok(long long, long long, long long *);
+static int		llsubok(long long, long long, long long *); 
+static int		llmulok(long long, long long, long long *);
+static int		lldivok(long long, long long, long long *);
+static int		llmodok(long long, long long, long long *);
+static long long	llpow(long long, long long, long long *);
 
 static int waserr;
 
@@ -59,10 +68,16 @@ parseexpr(char **ps)
 	while (peek(ps, "+-")) {
 		op = nexttok(ps, 0, 0);
 		rhs = parseterm(ps);
-		if (op == '+')
-			lhs += rhs;
-		else
-			lhs -= rhs;
+		switch (op) {
+		case '+':
+			if (!lladdok(lhs, rhs, &lhs))
+				reporterr("addition overflow");
+			break;
+		case '-':
+			if (!llsubok(lhs, rhs, &lhs))
+				reporterr("subtraction overflow");
+			break;
+		}
 	}
 
 	return lhs;
@@ -79,15 +94,19 @@ parseterm(char **ps)
 		op = nexttok(ps, 0, 0);
 		rhs = parsefact(ps);
 
-		if (op == '*')
-			lhs *= rhs;
-		else {
-			if (rhs == 0) {
-				fprintf(stderr, "division by zero\n");
-				waserr = 1;
-				return 0;
-			}
-			lhs = op == '/' ? lhs / rhs : lhs % rhs;
+		switch (op) {
+		case '*':
+			if (!llmulok(lhs, rhs, &lhs))
+				reporterr("multiplication overflow");
+			break;
+		case '/':
+			if (!lldivok(lhs, rhs, &lhs))
+				reporterr("overflow or division by zero");
+			break;
+		case '%':
+			if (!llmodok(lhs, rhs, &lhs))
+				reporterr("overflow or division by zero");
+			break;
 		}
 	}
 
@@ -97,11 +116,21 @@ parseterm(char **ps)
 static long long
 parsefact(char **ps)
 {
+	long long fact;
+
 	if (peek(ps, "+-")) {
 		if (nexttok(ps, 0, 0) == '+')
 			return parsefact(ps);
-		else
-			return -parsefact(ps);
+		else {
+			if ((fact = parsefact(ps)) == LLONG_MIN) {
+				reporterr(
+				    "unary minus of %lld cannot be represented",
+				    fact);
+				fact = 0;
+			}
+
+			return -fact;
+		}
 	}
 
 	return parsepower(ps);
@@ -119,21 +148,19 @@ parsepower(char **ps)
 		break;
 	case '(':
 		lhs = parseexpr(ps);
-		if (nexttok(ps, 0, 0) != ')') {
-			fprintf(stderr, "expected ')'\n");
-			waserr = 1;
-			return 0;
-		}
+		if (nexttok(ps, 0, 0) != ')')
+			reporterr("expected ')'");
 		break;
 	default:
-		fprintf(stderr, "syntax error\n");
-		waserr = 1;
-		return 0;
+		reporterr("syntax error: invalid token %.*s", (int)(et-t), t);
+		lhs = 0;
+		break;
 	}
 
 	if (peek(ps, "^")) {
 		nexttok(ps, 0, 0);
-		return llpow(lhs, parsefact(ps));
+		if (!llpow(lhs, parsefact(ps), &lhs))
+			reporterr("exponentation error");
 	}
 	return lhs;
 }
@@ -200,37 +227,119 @@ toktonum(char *t, char *et)
 	errno = 0;
 	n = strtoll(t, &ep, 10);
 	if (errno) {
-		perror("parse error");
-		waserr = 1;
+		reporterr("bad number: %.*s: %s",
+		    (int)(et-t), t, strerror(errno));
 		return 0;
 	}
 	if (ep != et) {
-		fprintf(stderr, "trailing chars: %.*s\n", (int)(et-ep), ep);
-		waserr = 1;
+		reporterr("trailing chars: %.*s", (int)(et-ep), ep);
 		return 0;
 	}
 
 	return n;
 }
 
-static long long
-llpow(long long b, long long e)
+static void	
+reporterr(char *fmt, ...)
 {
-	long long ret = 1;
+	va_list ap;
 
-	if (e < 0)
-		return 0;
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputs("\n\a", stderr);
+	waserr = 1;
+}
+
+static long long
+llpow(long long b, long long e, long long *out)
+{
+	*out = 1;
+
+	if (e < 0) {
+		if (!b)
+			return 0;
+
+		if (b == -1)
+			*out = (e & 1) ? -1 : 1;
+		else
+			*out = 0;
+		return 1;
+	}
 	if (e == 0)
 		return 1;
 
 	for (;;) {
 		if (e & 1)
-			ret *= b;
+			if (!llmulok(*out, b, out))
+				return 0;
+
 		e >>= 1;
 		if (!e)
 			break;
-		b *= b;
+
+		if (!llmulok(b, b, &b))
+			return 0;
+	}
+	return 1;
+}
+
+static int	
+llmulok(long long a, long long b, long long *out)
+{
+	if (a > 0) {
+		if (b > 0) {
+			if (a > LLONG_MAX / b) return 0;
+		} else {
+			if (b < LLONG_MIN / a) return 0;
+		}
+	} else {
+		if (b > 0) {
+			if (a < LLONG_MIN / b) return 0;
+		} else {
+			if (a && b < LLONG_MAX / a) return 0;
+		}
 	}
 
-	return ret;
+	*out = a * b;
+	return 1;
+
+}
+
+static int	
+lldivok(long long a, long long b, long long *out)
+{
+	if (b == 0 || (a == LLONG_MIN && b == -1))
+		return 0;
+	*out = a / b;
+	return 1;
+}
+
+static int	
+llmodok(long long a, long long b, long long *out)
+{
+	if (b == 0 || (a == LLONG_MIN && b == -1))
+		return 0;
+	*out = a % b;
+	return 1;
+}
+
+static int	
+lladdok(long long a, long long b, long long *out)
+{
+	if ((b > 0 && a > LLONG_MAX - b) ||
+	    (b < 0 && a < LLONG_MIN - b))
+		return 0;
+	*out = a + b;
+	return 1;
+}
+
+static int	
+llsubok(long long a, long long b, long long *out)
+{
+	if ((b > 0 && a < LLONG_MIN + b) ||
+	    (b < 0 && a > LLONG_MAX + b))
+		return 0;
+	*out = a - b;
+	return 1;
 }

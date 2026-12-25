@@ -1,5 +1,5 @@
 CC	:= cc
-CFLAGS	:= -std=c99 -Os -Wall -Wextra -fwrapv
+CFLAGS	:= -std=c99 -Os -Wall -Wextra
 
 .PHONY: all
 
