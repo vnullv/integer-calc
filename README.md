@@ -14,5 +14,7 @@ make run
 ```
 expr	::= term, { ('+'|'-'), term }
 term	::= fact, { ('*'|'/'|'%'), fact }
-fact	::= integer | '+', fact | '-', fact | '(', expr, ')'
+fact	::= ('+' | '-'), fact | power
+power	::= atom, ['^', fact]
+atom	::= integer | '(', expr, ')'
 ```
