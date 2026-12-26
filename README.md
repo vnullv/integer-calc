@@ -13,8 +13,8 @@ make run
 ## Grammar
 ```
 expr	::= term, { ('+'|'-'), term }
-term	::= fact, { ('*'|'/'|'%'), fact }
-fact	::= ('+' | '-'), fact | power
-power	::= atom, ['^', fact]
+term	::= factor, { ('*'|'/'|'%'), factor }
+factor	::= ('+' | '-'), factor | power
+power	::= atom, ['^', factor]
 atom	::= integer | '(', expr, ')'
 ```

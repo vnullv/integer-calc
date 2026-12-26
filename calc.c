@@ -15,7 +15,7 @@
 static long long	parseexpr(char **);
 static long long	parseterm(char **);
 static long long	parsepower(char **);
-static long long	parsefact(char **);
+static long long	parsefactor(char **);
 
 static char *		getinput(void);
 
@@ -24,12 +24,15 @@ static int		nexttok(char **, char **, char **);
 static long long	toktonum(char *, char *);
 static void		reporterr(char *, ...);
 
+/* If the result of the operation is legal and is representable as long long,
+ * save its result in the out parameter and return true; otherwise, return
+ * false. */
 static int		lladdok(long long, long long, long long *);
 static int		llsubok(long long, long long, long long *);
 static int		llmulok(long long, long long, long long *);
 static int		lldivok(long long, long long, long long *);
 static int		llmodok(long long, long long, long long *);
-static long long	llpow(long long, long long, long long *);
+static int		llpow(long long, long long, long long *);
 
 static int waserr;
 
@@ -50,7 +53,7 @@ main(void)
 		res = parseexpr(&p);
 
 		if (*p)
-			fprintf(stderr, "trailing chars: %s\n", p);
+			reporterr("trailing chars at end of expression: %s", p);
 		else if (!waserr)
 			printf("%lld\n", res);
 	}
@@ -68,15 +71,13 @@ parseexpr(char **ps)
 	while (peek(ps, "+-")) {
 		op = nexttok(ps, 0, 0);
 		rhs = parseterm(ps);
-		switch (op) {
-		case '+':
+
+		if (op == '+') {
 			if (!lladdok(lhs, rhs, &lhs))
 				reporterr("addition overflow");
-			break;
-		case '-':
+		} else {
 			if (!llsubok(lhs, rhs, &lhs))
 				reporterr("subtraction overflow");
-			break;
 		}
 	}
 
@@ -89,24 +90,26 @@ parseterm(char **ps)
 	long long lhs, rhs;
 	int op;
 
-	lhs = parsefact(ps);
+	lhs = parsefactor(ps);
 	while (peek(ps, "*/%")) {
 		op = nexttok(ps, 0, 0);
-		rhs = parsefact(ps);
+		rhs = parsefactor(ps);
 
-		switch (op) {
-		case '*':
+		if (op == '*') {
 			if (!llmulok(lhs, rhs, &lhs))
-				reporterr("multiplication overflow");
-			break;
-		case '/':
+				reporterr(
+				    "multiplication error: result not "
+				    "representable");
+		} else if (op == '/') {
 			if (!lldivok(lhs, rhs, &lhs))
-				reporterr("overflow or division by zero");
-			break;
-		case '%':
+				reporterr("division error: %s",
+				    !rhs ? "division by zero"
+				    : "unrepresentable result");
+		} else {
 			if (!llmodok(lhs, rhs, &lhs))
-				reporterr("overflow or division by zero");
-			break;
+				reporterr("modulo error: %s",
+				    !rhs ? "modulo by zero"
+				    : "unrepresentable result");
 		}
 	}
 
@@ -114,18 +117,17 @@ parseterm(char **ps)
 }
 
 static long long
-parsefact(char **ps)
+parsefactor(char **ps)
 {
 	long long fact;
 
 	if (peek(ps, "+-")) {
 		if (nexttok(ps, 0, 0) == '+')
-			return parsefact(ps);
+			return parsefactor(ps);
 		else {
-			if ((fact = parsefact(ps)) == LLONG_MIN) {
+			if ((fact = parsefactor(ps)) == LLONG_MIN) {
 				reporterr(
-				    "unary minus of %lld cannot be represented",
-				    fact);
+				    "unary minus: result not representable");
 				fact = 0;
 			}
 
@@ -139,7 +141,7 @@ parsefact(char **ps)
 static long long
 parsepower(char **ps)
 {
-	long long lhs;
+	long long lhs, e;
 	char *t, *et;
 
 	switch (nexttok(ps, &t, &et)) {
@@ -152,15 +154,22 @@ parsepower(char **ps)
 			reporterr("expected ')'");
 		break;
 	default:
-		reporterr("syntax error: invalid token %.*s", (int)(et-t), t);
+		if (et == t)
+			reporterr("syntax error: unexpected EOF");
+		else
+			reporterr("syntax error: invalid token %.*s",
+			    (int)(et-t), t);
 		lhs = 0;
 		break;
 	}
 
 	if (peek(ps, "^")) {
 		nexttok(ps, 0, 0);
-		if (!llpow(lhs, parsefact(ps), &lhs))
-			reporterr("exponentation error");
+		e = parsefactor(ps);
+		if (!llpow(lhs, e, &lhs))
+			reporterr("exponentiation error: %s",
+			    (e < 0 && !lhs) ? "zero raised to negative power"
+			    : "result not representable");
 	}
 	return lhs;
 }
@@ -227,12 +236,12 @@ toktonum(char *t, char *et)
 	errno = 0;
 	n = strtoll(t, &ep, 10);
 	if (errno) {
-		reporterr("bad number: %.*s: %s",
+		reporterr("invalid number: %*s: %s",
 		    (int)(et-t), t, strerror(errno));
 		return 0;
 	}
 	if (ep != et) {
-		reporterr("trailing chars: %.*s", (int)(et-ep), ep);
+		reporterr("invalid number: %.*s", (int)(et-t), t);
 		return 0;
 	}
 
@@ -251,26 +260,29 @@ reporterr(char *fmt, ...)
 	waserr = 1;
 }
 
-static long long
+static int
 llpow(long long b, long long e, long long *out)
 {
-	*out = 1;
+	long long n;
 
 	if (e < 0) {
 		if (!b)
 			return 0;
 
-		if (b == -1)
-			*out = (e & 1) ? -1 : 1;
+		if (b == 1 || b == -1)
+			*out = (b == -1 && e & 1) ? -1 : 1;
 		else
 			*out = 0;
 		return 1;
 	}
-	if (e == 0)
+	if (e == 0) {
+		*out = 1;
 		return 1;
+	}
 
+	n = 1;
 	for (;;) {
-		if ((e & 1) && !llmulok(*out, b, out))
+		if ((e & 1) && !llmulok(n, b, &n))
 			return 0;
 
 		e >>= 1;
@@ -280,6 +292,8 @@ llpow(long long b, long long e, long long *out)
 		if (!llmulok(b, b, &b))
 			return 0;
 	}
+
+	*out = n;
 	return 1;
 }
 
@@ -302,7 +316,6 @@ llmulok(long long a, long long b, long long *out)
 
 	*out = a * b;
 	return 1;
-
 }
 
 static int
